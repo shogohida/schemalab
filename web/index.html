@@ -22,6 +22,7 @@
   header { padding: 24px clamp(16px, 4vw, 48px) 16px; border-bottom: 1px solid var(--border); }
   header h1 { margin: 0 0 4px; font-size: 1.4rem; letter-spacing: -0.01em; }
   header h1 code { color: var(--accent); }
+  header .lang-switch { float: right; font-size: 0.85rem; }
   header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
   header a { color: var(--accent); }
   main {
@@ -91,6 +92,7 @@
 <body>
 
 <header>
+  <span class="lang-switch"><a href="/ja">日本語</a></span>
   <h1>schemalab — <code>live demo</code></h1>
   <p>
     Paste (or generate) CREATE TABLE DDL plus a sample of real rows, and schemalab
