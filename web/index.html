@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>schemalab — live demo</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #12161f;
+    --border: #232936;
+    --text: #e6e9ef;
+    --muted: #8b93a3;
+    --accent: #5b8def;
+    --good: #3ecf8e;
+    --bad: #e0576b;
+    --warn: #e0b357;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; }
+  header { padding: 24px clamp(16px, 4vw, 48px) 16px; border-bottom: 1px solid var(--border); }
+  header h1 { margin: 0 0 4px; font-size: 1.4rem; letter-spacing: -0.01em; }
+  header h1 code { color: var(--accent); }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 0.9rem; max-width: 80ch; }
+  header a { color: var(--accent); }
+  main {
+    padding: 20px clamp(16px, 4vw, 48px) 48px;
+    display: grid;
+    grid-template-columns: minmax(300px, 380px) 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section.wide { grid-column: 1 / -1; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .panel + .panel { margin-top: 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 0.95rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  textarea {
+    width: 100%; resize: vertical;
+    background: #0d1017; color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem;
+  }
+  #ddlBox { min-height: 220px; }
+  #dataBox { min-height: 90px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button {
+    background: var(--accent); color: #04101f; border: none; border-radius: 6px;
+    padding: 8px 14px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .hint { color: var(--muted); font-size: 0.78rem; margin-top: 6px; }
+  .error { color: var(--bad); font-size: 0.82rem; margin-top: 8px; }
+
+  .table-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.82rem; }
+  .table-card .tname { color: var(--accent); font-weight: 600; }
+  .table-card .col { color: var(--muted); margin-left: 10px; margin-top: 2px; }
+  .table-card .col.pk { color: var(--warn); }
+  .table-card .fk { color: var(--muted); margin-left: 10px; margin-top: 4px; font-style: italic; }
+
+  .violation { border: 1px solid var(--bad); border-radius: 8px; padding: 12px; margin-bottom: 12px; background: rgba(224,87,107,0.06); }
+  .violation .head { font-weight: 600; color: var(--bad); font-size: 0.85rem; margin-bottom: 6px; }
+  .violation p { font-size: 0.85rem; margin: 6px 0; }
+  .violation pre { background: #0d1017; border: 1px solid var(--border); border-radius: 6px; padding: 8px; overflow-x: auto; font-size: 0.78rem; white-space: pre-wrap; }
+  .no-violations { color: var(--good); font-size: 0.85rem; }
+  .ai-explain-btn { margin-top: 6px; }
+  .ai-explanation { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--accent); background: rgba(91,141,239,0.08); font-size: 0.82rem; white-space: pre-wrap; }
+
+  .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+  @media (max-width: 700px) { .compare-grid { grid-template-columns: 1fr; } }
+  .variant-col h3 { font-size: 0.85rem; margin: 0 0 8px; }
+  .variant-col.naive h3 { color: var(--bad); }
+  .variant-col.normalized h3 { color: var(--good); }
+  .count-badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 600; margin-left: 6px; }
+  .count-badge.zero { background: rgba(62,207,142,0.15); color: var(--good); }
+  .count-badge.nonzero { background: rgba(224,87,107,0.15); color: var(--bad); }
+
+  .ai-status { color: var(--muted); font-size: 0.8rem; margin-top: 8px; min-height: 1.2em; }
+  input#aiQuestion {
+    width: 100%; background: #0d1017; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px 10px; font-size: 0.85rem; margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>schemalab — <code>live demo</code></h1>
+  <p>
+    Paste (or generate) CREATE TABLE DDL plus a sample of real rows, and schemalab
+    empirically detects redundant functional dependencies — a non-key column that
+    keeps repeating the same paired value across rows — the mechanical version of
+    eyeballing a spreadsheet for duplicated columns. The scenario below replays a
+    real lesson: the same new requirement is a clean migration on a normalized
+    schema and a redundancy-creating one on a denormalized table.
+    See the <a href="https://github.com/shogohida/schemalab" target="_blank" rel="noopener">source</a>.
+  </p>
+</header>
+
+<main>
+  <section>
+    <div class="panel">
+      <h2>Schema DDL</h2>
+      <textarea id="ddlBox" spellcheck="false" placeholder="CREATE TABLE ..."></textarea>
+      <h2 style="margin-top:14px">Sample data (optional JSON)</h2>
+      <textarea id="dataBox" spellcheck="false" placeholder='{"table_name": [{"col": "value"}, ...]}'></textarea>
+      <div class="row">
+        <button id="analyzeBtn">Analyze</button>
+        <button id="loadNaiveBtn" class="secondary">Load naive preset</button>
+        <button id="loadNormalizedBtn" class="secondary">Load normalized preset</button>
+      </div>
+      <p class="hint">Sample data is what makes redundancy detectable — DDL alone only shows structure. The presets come pre-loaded with data.</p>
+      <div id="analyzeError" class="error"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Ask AI about a finding</h2>
+      <div class="row">
+        <button id="loadModelBtn">Load AI model (~1GB, first time only)</button>
+      </div>
+      <div id="aiStatus" class="ai-status"></div>
+      <p class="hint">Runs entirely in your browser via WebLLM/WebGPU — no server-side model, no API key. The AI only explains violations schemalab's own analyzer already found deterministically; it never invents findings of its own.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="panel">
+      <h2>Tables</h2>
+      <div id="tablesBox"><p class="hint">Analyze some DDL to see its structure here.</p></div>
+    </div>
+    <div class="panel">
+      <h2>Normalization violations</h2>
+      <div id="violationsBox"><p class="hint">Nothing analyzed yet.</p></div>
+    </div>
+  </section>
+
+  <section class="wide">
+    <div class="panel">
+      <h2>Scenario: an emissions dashboard, and a new requirement</h2>
+      <p class="hint">
+        Modeled on a real schema-design lesson: a dashboard schema is missing a Scope 3
+        category breakdown, so it has to be added. Watch what the same requirement does
+        to a denormalized table versus a normalized one.
+      </p>
+      <div class="row">
+        <button id="loadScenarioBtn">Load emissions scenario (before)</button>
+        <button id="injectRequirementBtn" class="secondary" disabled>Inject requirement: add Scope 3 category breakdown</button>
+      </div>
+      <div id="scenarioDesc" class="hint"></div>
+      <div id="compareBox" class="compare-grid"></div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
