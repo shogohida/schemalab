@@ -75,6 +75,72 @@ func TestDetectViolations_NullDoesNotManufactureDependency(t *testing.T) {
 	}
 }
 
+func TestDetectViolations_FloatColumnNeverDeterminant(t *testing.T) {
+	// emission_factor is a REAL column that happens to take a distinct
+	// value per fuel_type in this sample. Reported the "wrong way round"
+	// (emission_factor -> fuel_type) it's both semantically backwards and
+	// a bad migration (a float primary key) — float columns should never
+	// be proposed as a determinant, only ever as a dependent.
+	tbl := table("fuel_usage", []string{"id"},
+		"id", "fuel_type", "emission_factor")
+	tbl.Columns[2].Type = "REAL"
+	rows := []map[string]any{
+		{"id": 1, "fuel_type": "diesel", "emission_factor": 2.68},
+		{"id": 2, "fuel_type": "diesel", "emission_factor": 2.68},
+		{"id": 3, "fuel_type": "natural_gas", "emission_factor": 1.89},
+		{"id": 4, "fuel_type": "natural_gas", "emission_factor": 1.89},
+	}
+	for _, v := range DetectViolations(tbl, rows) {
+		if v.Determinant == "emission_factor" {
+			t.Fatalf("emission_factor (a REAL column) should never be proposed as a determinant: %+v", v)
+		}
+	}
+}
+
+func TestDetectViolations_RequiresAtLeastTwoRepeatingGroups(t *testing.T) {
+	// scope3_category_id repeats for cat6 (twice) but every other
+	// determinant value appears exactly once — a single repeating group is
+	// not enough evidence to call it a functional dependency; it could be
+	// coincidence for that one value.
+	tbl := table("t", []string{"id"}, "id", "scope3_category_id", "scope3_category_name")
+	rows := []map[string]any{
+		{"id": 1, "scope3_category_id": "cat6", "scope3_category_name": "Business Travel"},
+		{"id": 2, "scope3_category_id": "cat6", "scope3_category_name": "Business Travel"},
+		{"id": 3, "scope3_category_id": "cat7", "scope3_category_name": "Employee Commuting"},
+	}
+	if v := DetectViolations(tbl, rows); len(v) != 0 {
+		t.Fatalf("expected no violations with only one repeating group, got %+v", v)
+	}
+}
+
+func TestDetectViolations_DependentMustBeNilWhenDeterminantIsNil(t *testing.T) {
+	// fuel_type is a real, independently meaningful column on rows where
+	// scope3_category_id is NULL (ordinary fuel-based rows) — it only
+	// looks constant ("n/a") within each scope3_category_id group because
+	// that's a placeholder for "not applicable", not because it's a
+	// satellite attribute of the category. Proposing it as a dependent
+	// would produce a migration that drops real data.
+	tbl := table("emissions_naive", []string{"id"},
+		"id", "facility_id", "fuel_type", "scope3_category_id", "scope3_category_name")
+	rows := []map[string]any{
+		{"id": 1, "facility_id": 1, "fuel_type": "diesel", "scope3_category_id": nil, "scope3_category_name": nil},
+		{"id": 2, "facility_id": 2, "fuel_type": "natural_gas", "scope3_category_id": nil, "scope3_category_name": nil},
+		{"id": 3, "facility_id": 1, "fuel_type": "n/a", "scope3_category_id": "cat6", "scope3_category_name": "Business Travel"},
+		{"id": 4, "facility_id": 2, "fuel_type": "n/a", "scope3_category_id": "cat6", "scope3_category_name": "Business Travel"},
+		{"id": 5, "facility_id": 1, "fuel_type": "n/a", "scope3_category_id": "cat7", "scope3_category_name": "Employee Commuting"},
+		{"id": 6, "facility_id": 2, "fuel_type": "n/a", "scope3_category_id": "cat7", "scope3_category_name": "Employee Commuting"},
+	}
+	for _, v := range DetectViolations(tbl, rows) {
+		if v.Determinant == "scope3_category_id" {
+			for _, d := range v.Dependents {
+				if d == "fuel_type" {
+					t.Fatalf("fuel_type should not be a dependent of scope3_category_id: %+v", v)
+				}
+			}
+		}
+	}
+}
+
 func TestDetectViolations_EachColumnReportedAtMostOnce(t *testing.T) {
 	// facility_id and facility_name are in 1:1 correspondence in this
 	// sample (a symmetric dependency) — facility_name should only appear

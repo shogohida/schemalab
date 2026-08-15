@@ -40,10 +40,26 @@ func DetectViolations(t schema.Table, rows []map[string]any) []Violation {
 		return nil
 	}
 
+	colType := map[string]string{}
+	for _, c := range t.Columns {
+		colType[c.Name] = c.Type
+	}
+
 	var violations []Violation
 	reported := map[string]bool{}
 	for _, determinant := range nonKey {
 		if reported[determinant] {
+			continue
+		}
+		// A floating-point column is never a good determinant: equality on
+		// it is comparing measurements, not identity, so an apparent match
+		// in a small sample is as likely to be coincidence as a real
+		// relationship, and it would make a poor natural key in the
+		// suggested migration regardless. Real functional dependencies on
+		// this data run the other way (e.g. fuel_type → emission_factor,
+		// not emission_factor → fuel_type), so floats are only excluded as
+		// determinants — they're still reportable as dependents.
+		if isFloatType(colType[determinant]) {
 			continue
 		}
 		dependents := dependentsOf(determinant, nonKey, rows, reported)
@@ -87,14 +103,20 @@ func dependentsOf(determinant string, nonKey []string, rows []map[string]any, al
 		groups[key] = append(groups[key], row)
 	}
 
-	redundancy := false
+	// A functional dependency is only convincing if the determinant value
+	// repeats and stays consistent more than once — a single repeated
+	// value proves nothing about the general relationship, it could just
+	// as easily be coincidence. Requiring at least two repeating groups is
+	// the same bar a human eyeballing a spreadsheet would apply before
+	// concluding "every time X repeats, Y matches" rather than "that one
+	// time X repeated, Y happened to match".
+	repeatedGroups := 0
 	for _, grp := range groups {
 		if len(grp) > 1 {
-			redundancy = true
-			break
+			repeatedGroups++
 		}
 	}
-	if !redundancy {
+	if repeatedGroups < 2 {
 		return nil
 	}
 
@@ -139,12 +161,26 @@ func dependentsOf(determinant string, nonKey []string, rows []map[string]any, al
 	}
 
 	for _, row := range rows {
+		determinantIsNil := row[determinant] == nil
 		for _, b := range nonKey {
 			if b == determinant {
 				continue
 			}
 			if v := row[b]; v != nil {
 				distinctNonNil[b][fmt.Sprint(v)] = true
+				// A column that still holds a real value on rows where the
+				// determinant is absent isn't a satellite attribute of the
+				// determinant — it's doing independent work there, so
+				// migrating it out to a table keyed by the determinant (and
+				// dropping it here) would destroy that unrelated data. This
+				// is what caught fuel_type looking like a dependent of
+				// scope3_category_id: fuel_type is a real column on every
+				// non-scope3 row, it only reads as constant ("n/a") within
+				// the scope3 rows because that's a placeholder, not because
+				// it's genuinely tied to the category.
+				if determinantIsNil {
+					consistent[b] = false
+				}
 			}
 		}
 	}
@@ -223,6 +259,15 @@ func pluralize(word string) string {
 		return word[:len(word)-1] + "ies"
 	}
 	return word + "s"
+}
+
+// isFloatType reports whether declaredType (a raw SQL type string, e.g.
+// "REAL" or "DOUBLE PRECISION") has floating-point affinity, per SQLite's
+// own type-affinity rules (a column is affinity REAL if its declared type
+// contains "REAL", "FLOA", or "DOUB").
+func isFloatType(declaredType string) bool {
+	t := strings.ToUpper(declaredType)
+	return strings.Contains(t, "REAL") || strings.Contains(t, "FLOA") || strings.Contains(t, "DOUB")
 }
 
 func isVowelByte(b byte) bool {
